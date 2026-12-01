@@ -35,10 +35,7 @@ export function DashboardPage({
   onSeeTrends,
   onOpenBurnRateHelp,
   onNavigate,
-  showToast,
-  fetchRecentTransactions,
-  fetchAccounts,
-  fetchMonthlyData,
+  onMigrateSavings,
   includeSavings,             // <-- NEW
   onToggleIncludeSavings      // <-- NEW
 }) {
@@ -87,10 +84,7 @@ export function DashboardPage({
         user={user}
         transactions={recentTransactions}
         accounts={accounts}
-        showToast={showToast}
-        fetchRecentTransactions={fetchRecentTransactions}
-        fetchAccounts={fetchAccounts}
-        fetchMonthlyData={fetchMonthlyData}
+        onMigrateSavings={onMigrateSavings}
       />
 
       {onboarding.shouldShow && !isLoading && (

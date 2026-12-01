@@ -2,11 +2,9 @@
 import { CommitmentRadar } from '../components/commitments/CommitmentRadar'
 
 export const CommitmentsPage = ({
-  profile,
   radarStats,
   radarSchedule,
   radarCommitments,
-  payments,
   accounts,
   saving,
   isLoading,
@@ -29,11 +27,9 @@ export const CommitmentsPage = ({
     </div>
 
     <CommitmentRadar
-      profile={profile}
       radarStats={radarStats}
       schedule={radarSchedule}
       commitments={radarCommitments}
-      payments={payments}
       accounts={accounts}
       saving={saving}
       loading={isLoading}

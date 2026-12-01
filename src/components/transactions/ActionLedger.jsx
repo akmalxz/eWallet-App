@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { formatMYR } from '../../utils/formatters'
 import { toMYDate, dayKey } from '../../utils/dateHelpers'
+import { computeDailyTotals } from '../../utils/analytics/transactionClassifier'
 import { getColorTheme } from '../../utils/theme/themeRegistry'
 import { ConfirmSheet } from '../shared/ConfirmSheet'
 import { ModalWrapper } from '../modals/ModalWrapper'
@@ -23,19 +24,6 @@ const formatGroupLabel = (dateKey, todayKey, yesterdayKey) => {
     weekday: 'short', day: 'numeric', month: 'short',
     year: isThisYear ? undefined : 'numeric', timeZone: 'UTC'
   })
-}
-
-const getDailyTotals = (transactions) => {
-  let moneyIn = 0, moneyOut = 0
-  for (const tx of transactions) {
-    const hasSource = !!tx.source_account_id
-    const hasDest = !!tx.destination_account_id
-    const amt = Number(tx.amount) || 0
-    if (hasSource && hasDest) continue
-    if (!hasSource && hasDest) moneyIn += amt
-    else if (hasSource && !hasDest) moneyOut += amt
-  }
-  return { moneyIn, moneyOut }
 }
 
 const AccountPill = ({ account }) => {
@@ -109,7 +97,7 @@ export const ActionLedger = ({
 
   const filteredSummary = useMemo(() => {
     if (!hasActiveSearchOrFilter || !recentTransactions) return null
-    const { moneyIn, moneyOut } = getDailyTotals(recentTransactions)
+    const { moneyIn, moneyOut } = computeDailyTotals(recentTransactions)
     return {
       count: recentTransactions.length,
       moneyIn,
@@ -454,7 +442,7 @@ export const ActionLedger = ({
           ) : (
             <div className="space-y-2">
               {groupedTransactions.map((group) => {
-                const { moneyIn, moneyOut } = getDailyTotals(group.transactions)
+                const { moneyIn, moneyOut } = computeDailyTotals(group.transactions)
                 const hasFlow = moneyIn > 0 || moneyOut > 0
                 const isToday = group.isToday
                 const isExpanded = isGroupExpanded(group)

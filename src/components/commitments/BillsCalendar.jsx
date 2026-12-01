@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import {
   CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp
 } from 'lucide-react'
-import { toMYDate, dayKey, dueDateForMonth, daysInMonth, WEEKDAY_LABELS } from '../../utils/dateHelpers'
+import { toMYDate, daysInMonth, WEEKDAY_LABELS } from '../../utils/dateHelpers'
 
 const keyFromMY = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
 const weekdayShort = (label) => label.slice(0, 1)
@@ -104,39 +104,15 @@ function MonthView({ cells, monthLabel, selectedDate, onSelectDate, onPrev, onNe
   )
 }
 
-export const BillsCalendar = ({ schedule, payments = [], commitments = [], selectedDate, onSelectDate, todayKey }) => {
+export const BillsCalendar = ({ schedule, selectedDate, onSelectDate, todayKey }) => {
   const [expanded, setExpanded] = useState(false)
   const [expandedMonth, setExpandedMonth] = useState(() => {
     const now = toMYDate(new Date())
     return { year: now.getUTCFullYear(), monthIdx: now.getUTCMonth() }
   })
 
-  const today = todayKey || dayKey(new Date())
-
-  const daysWithBills = useMemo(() => {
-    const map = new Map()
-    const get = (key) => {
-      if (!map.has(key)) map.set(key, { unpaid: 0, paid: 0, unpaidTotal: 0, paidTotal: 0 })
-      return map.get(key)
-    }
-    for (const p of schedule?.unpaidPeriods || []) {
-      const k = dayKey(p.dueDate)
-      const entry = get(k)
-      entry.unpaid += 1
-      entry.unpaidTotal += p.amount
-    }
-    for (const pmt of payments) {
-      if (pmt.status !== 'paid') continue
-      const comm = commitments.find(c => c.id === pmt.commitment_id)
-      if (!comm || comm.due_day_of_month == null) continue
-      const due = dueDateForMonth(comm.due_day_of_month, pmt.period_year, pmt.period_month - 1)
-      const k = dayKey(due)
-      const entry = get(k)
-      entry.paid += 1
-      entry.paidTotal += Number(comm.amount) || 0
-    }
-    return map
-  }, [schedule, payments, commitments])
+  const today = todayKey || keyFromMY(toMYDate(new Date()))
+  const daysWithBills = useMemo(() => schedule?.calendarDays || new Map(), [schedule])
 
   const stripDays = useMemo(() => {
     const parts = String(selectedDate || '').split('-').map(Number)

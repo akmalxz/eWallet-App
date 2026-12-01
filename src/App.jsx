@@ -1,5 +1,5 @@
 // src/App.jsx
-import { useState, useMemo, useCallback, useEffect, useRef, lazy, Suspense } from 'react'
+import { useState, useCallback, useEffect, useRef, lazy, Suspense } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
 import { supabase, sessionExpired } from './lib/supabaseClient'
@@ -24,9 +24,8 @@ import { SplitBillPage } from './pages/SplitBillPage'
 import { WealthPage } from './pages/WealthPage'
 
 import { useAuth } from './hooks/useAuth'
-import { useTransactions } from './hooks/useTransactions'
+import { useLedgerStore } from './hooks/useLedgerStore'
 import { useCommitments } from './hooks/useCommitments'
-import { useLedgerMutations } from './hooks/useLedgerMutations'
 import { useDashboardMetrics } from './hooks/useDashboardMetrics'
 import { useTransactionParser } from './hooks/useTransactionParser'
 import { useAccountActions } from './hooks/useAccountActions'
@@ -63,28 +62,36 @@ export default function App() {
     return () => subscription.unsubscribe()
   }, [])
 
+  const ledger = useLedgerStore(user, showToast)
   const {
-    accounts, recentTransactions, setRecentTransactions,
-    commitments, setCommitments,
-    commitmentPayments, setCommitmentPayments,
-    monthlyExpenses, monthlyInflows, pendingReceivables,
-    categories, isLoading, error,
+    accounts,
+    recentTransactions,
+    commitments,
+    commitmentPayments,
+    monthlyExpenses,
+    monthlyInflows,
+    pendingReceivablesThisMonth,
+    pendingReceivablesCount,
+    hasPendingOCR,
+    categories,
+    isLoading,
+    error,
     fetchInitialData,
     fetchAccounts,
     fetchCategories,
     fetchRecentTransactions,
     fetchCommitments,
     fetchMonthlyData
-  } = useTransactions(user, showToast)
+  } = ledger
 
-  const commitmentsApi = useCommitments({ 
-    user, 
-    commitments, 
-    fetchCommitments, 
-    fetchRecentTransactions, 
-    fetchAccounts, 
-    fetchMonthlyData, 
-    showToast 
+  const commitmentsApi = useCommitments({
+    user,
+    commitments,
+    fetchCommitments,
+    fetchRecentTransactions,
+    fetchAccounts,
+    fetchMonthlyData,
+    showToast
   })
 
   const notifications = useNotifications(user)
@@ -125,29 +132,6 @@ export default function App() {
       fetchInitialData()
     }
   }, [isAuthenticated, user, fetchInitialData])
-
-  const pendingReceivablesThisMonth = (pendingReceivables || [])
-    .filter(r => r.isThisMonth)
-    .reduce((s, r) => s + r.amount, 0)
-
-  const pendingReceivablesCount = (pendingReceivables || [])
-    .filter(r => r.isThisMonth)
-    .length
-
-  const hasPendingOCR = useMemo(() => {
-    return (recentTransactions || []).some(tx => Boolean(tx?.needs_review))
-  }, [recentTransactions])
-
-  const ledgerApi = useLedgerMutations({
-    user,
-    showToast,
-    setRecentTransactions,
-    setCommitments,
-    setCommitmentPayments,
-    fetchRecentTransactions,
-    fetchAccounts,
-    fetchMonthlyData
-  })
 
   const { mainCategories, getSubCategories } = useTransactionParser({
     accounts,
@@ -317,10 +301,7 @@ export default function App() {
             onSeeTrends={handleSeeTrends}
             onOpenBurnRateHelp={() => setShowBurnRateHelp(true)}
             onNavigate={setCurrentView}
-            showToast={showToast}
-            fetchRecentTransactions={fetchRecentTransactions}
-            fetchAccounts={fetchAccounts}
-            fetchMonthlyData={fetchMonthlyData}
+            onMigrateSavings={ledger.migrateSavings}
           />
         )}
 
@@ -330,10 +311,7 @@ export default function App() {
             accounts={accountApi.activeAccounts}
             mainCategories={mainCategories}
             getSubCategories={getSubCategories}
-            fetchAccounts={fetchAccounts}
-            fetchRecentTransactions={fetchRecentTransactions}
-            fetchMonthlyData={fetchMonthlyData}
-            showToast={showToast}
+            onCreateTransaction={ledger.createTransaction}
             initialAccountId={accountApi.selectedAccount?.id}
           />
         )}
@@ -347,11 +325,11 @@ export default function App() {
             showToast={showToast}
             isLoading={isLoading}
             recentTransactions={recentTransactions}
-            handleApproveTransaction={ledgerApi.approveTransaction}
-            handleDeleteTransaction={ledgerApi.deleteTransaction}
-            handleEditTransaction={ledgerApi.editTransaction}
-            onRefresh={() => ledgerApi.refreshLedger(true)}
-            isRefreshing={ledgerApi.isRefreshing}
+            handleApproveTransaction={ledger.approveTransaction}
+            handleDeleteTransaction={ledger.deleteTransaction}
+            handleEditTransaction={ledger.editTransaction}
+            onRefresh={() => ledger.refreshLedger(true)}
+            isRefreshing={ledger.isRefreshing}
             onAddTransaction={() => setCurrentView('log')}
             fetchRecentTransactions={fetchRecentTransactions}
           />
@@ -359,11 +337,9 @@ export default function App() {
 
         {currentView === 'commitments' && (
           <CommitmentsPage
-            profile={profile}
             radarStats={radarStats}
             radarSchedule={radarSchedule}
             radarCommitments={commitments}
-            payments={commitmentPayments}
             accounts={accounts}
             saving={commitmentsApi.saving}
             isLoading={isLoading}
@@ -427,8 +403,9 @@ export default function App() {
             commitments={commitments}
             fetchAccounts={fetchAccounts}
             fetchCategories={fetchCategories}
-            fetchRecentTransactions={fetchRecentTransactions}
             fetchMonthlyData={fetchMonthlyData}
+            onRenameCategory={ledger.renameCategory}
+            onDeleteCategory={ledger.deleteCategory}
             showToast={showToast}
             selectedAccount={accountApi.selectedAccount}
             initialModal={accountApi.requestedModal}

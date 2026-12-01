@@ -6,7 +6,6 @@ import {
   daysBetweenMY,
   getPayCycle
 } from '../dateHelpers'
-import { isPeriodHandled } from './commitmentPayments'
 import { resolveAccountScope } from '../accounts/accountScope'
 
 // How many calendar months back to look for unpaid periods
@@ -23,6 +22,16 @@ const parseDateOnly = (dateStr) => {
   return { year: y, monthIdx: m - 1, day: d }
 }
 
+/**
+ * Resolve the billing day-of-month for a commitment (honouring first_payment_date for BNPL).
+ */
+const getCommitmentDueDay = (comm) => {
+  if (comm.kind === 'bnpl' && comm.first_payment_date) {
+    return parseDateOnly(comm.first_payment_date)?.day ?? null
+  }
+  return comm.due_day_of_month ?? null
+}
+
 export const computeCommitmentSchedule = ({
   commitments = [],
   payments = [],
@@ -35,14 +44,16 @@ export const computeCommitmentSchedule = ({
 }) => {
   const { accountIds } = resolveAccountScope(accounts, scopeAccountId)
   const nowMY = toMYDate(now)
+  const { startDate: cycleStart, endDate: cycleEnd } = getPayCycle(
+    now,
+    paydayType,
+    paydayDate
+  )
+  const cycleStartKey = dayKey(cycleStart)
+  const cycleEndKey = dayKey(cycleEnd)
 
   // If no horizon is passed (e.g., from Dashboard radar), use the end of the current pay cycle
-  let horizonFinal = horizon
-  if (!horizonFinal) {
-    const { endDate } = getPayCycle(now, paydayType, paydayDate)
-    // Add 1 day to include the full end date
-    horizonFinal = new Date(endDate.getTime() + 86400000)
-  }
+  const horizonFinal = horizon || new Date(cycleEnd.getTime() + 86400000)
 
   const horizonKey = dayKey(horizonFinal)
   const horizonMY = toMYDate(horizonFinal)
@@ -57,25 +68,70 @@ export const computeCommitmentSchedule = ({
   const oldestYear = oldestMY.getUTCFullYear()
   const oldestMonthIdx = oldestMY.getUTCMonth()
 
-  // Paid-only count, used by the BNPL completion check.
+  // Index payments in one pass for O(1) period lookup and BNPL/delete counts.
+  const handledKeys = new Set()
   const paidCountByCommitment = new Map()
+  const paymentCountByCommitment = new Map()
+  const paymentsByCommitment = new Map()
+
   for (const p of payments) {
-    if (p.status !== 'paid') continue
-    paidCountByCommitment.set(
+    handledKeys.add(`${p.commitment_id}:${p.period_year}:${p.period_month}`)
+    paymentCountByCommitment.set(
       p.commitment_id,
-      (paidCountByCommitment.get(p.commitment_id) || 0) + 1
+      (paymentCountByCommitment.get(p.commitment_id) || 0) + 1
     )
+    if (p.status === 'paid') {
+      paidCountByCommitment.set(
+        p.commitment_id,
+        (paidCountByCommitment.get(p.commitment_id) || 0) + 1
+      )
+    }
+    if (!paymentsByCommitment.has(p.commitment_id)) {
+      paymentsByCommitment.set(p.commitment_id, [])
+    }
+    paymentsByCommitment.get(p.commitment_id).push(p)
   }
 
   const unpaidPeriods = []
+  const paidPeriods = []
+  const skippedPeriods = []
   const needsAttention = []
+  const commitmentById = new Map()
 
   for (const comm of commitments) {
+    commitmentById.set(comm.id, comm)
     if (!comm.is_active) continue
 
     const isBnpl = comm.kind === 'bnpl'
 
-    // Completed BNPL plans are history — no periods, no attention flags.
+    // Project current-cycle paid and skipped instances across ALL payment rows
+    // so prior-month payments never shadow the current cycle.
+    const dueDay = getCommitmentDueDay(comm)
+    if (dueDay != null) {
+      const commPayments = paymentsByCommitment.get(comm.id) || []
+      for (const pmt of commPayments) {
+        if (pmt.status !== 'paid' && pmt.status !== 'skipped') continue
+        const due = dueDateForMonth(dueDay, pmt.period_year, pmt.period_month - 1)
+        const dueKeyStr = dayKey(due)
+        if (dueKeyStr >= cycleStartKey && dueKeyStr <= cycleEndKey) {
+          const entry = {
+            commitmentId: comm.id,
+            commitment: comm,
+            pmt,
+            periodYear: pmt.period_year,
+            periodMonth: pmt.period_month,
+            dueDate: due,
+            dueKey: dueKeyStr,
+            amount: Number(comm.amount) || 0,
+            accountId: comm.account_id
+          }
+          if (pmt.status === 'paid') paidPeriods.push(entry)
+          else skippedPeriods.push(entry)
+        }
+      }
+    }
+
+    // Completed BNPL plans are history — no unpaid periods or attention flags.
     if (isBnpl && comm.term_months != null) {
       const paid = paidCountByCommitment.get(comm.id) || 0
       if (paid >= comm.term_months) continue
@@ -152,7 +208,7 @@ export const computeCommitmentSchedule = ({
 
       const skipDueToBeforeStart = startKey && dueKey < startKey
       const skipDueToAfterHorizon = dueKey > horizonKey
-      const skipDueToHandled = isPeriodHandled(payments, comm.id, cy, cm + 1)
+      const skipDueToHandled = handledKeys.has(`${comm.id}:${cy}:${cm + 1}`)
 
       if (!skipDueToBeforeStart && !skipDueToAfterHorizon && !skipDueToHandled) {
         const diffDays = daysBetweenMY(now, dueDate)
@@ -183,6 +239,11 @@ export const computeCommitmentSchedule = ({
     if (a.daysUntil !== b.daysUntil) return a.daysUntil - b.daysUntil
     return b.amount - a.amount
   })
+
+  const byDueDay = (a, b) =>
+    (a.commitment.due_day_of_month ?? 0) - (b.commitment.due_day_of_month ?? 0)
+  paidPeriods.sort(byDueDay)
+  skippedPeriods.sort(byDueDay)
 
   const total = unpaidPeriods.reduce((s, p) => s + p.amount, 0)
 
@@ -227,5 +288,42 @@ export const computeCommitmentSchedule = ({
 
   accountShortfalls.sort((a, b) => b.shortfall - a.shortfall)
 
-  return { unpaidPeriods, total, needsAttention, accountShortfalls }
+  // ----- Calendar day summary (unpaid + paid) -----
+  const calendarDays = new Map()
+  const getDayEntry = (key) => {
+    if (!calendarDays.has(key)) {
+      calendarDays.set(key, { unpaid: 0, paid: 0, unpaidTotal: 0, paidTotal: 0 })
+    }
+    return calendarDays.get(key)
+  }
+
+  for (const p of unpaidPeriods) {
+    const entry = getDayEntry(dayKey(p.dueDate))
+    entry.unpaid += 1
+    entry.unpaidTotal += p.amount
+  }
+
+  for (const pmt of payments) {
+    if (pmt.status !== 'paid') continue
+    const comm = commitmentById.get(pmt.commitment_id)
+    if (!comm) continue
+    const dueDay = getCommitmentDueDay(comm)
+    if (dueDay == null) continue
+    const due = dueDateForMonth(dueDay, pmt.period_year, pmt.period_month - 1)
+    const entry = getDayEntry(dayKey(due))
+    entry.paid += 1
+    entry.paidTotal += Number(comm.amount) || 0
+  }
+
+  return {
+    unpaidPeriods,
+    paidPeriods,
+    skippedPeriods,
+    total,
+    needsAttention,
+    accountShortfalls,
+    paidCountByCommitment,
+    paymentCountByCommitment,
+    calendarDays
+  }
 }

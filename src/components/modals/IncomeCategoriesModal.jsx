@@ -10,8 +10,8 @@ export const IncomeCategoriesModal = ({
   categories,
   closeModal,
   fetchCategories,
-  fetchRecentTransactions, // <-- Added
-  fetchMonthlyData,        // <-- Added
+  onRenameCategory,
+  onDeleteCategory,
   showToast
 }) => {
   const [newSubCategoryName, setNewSubCategoryName] = useState('')
@@ -82,24 +82,12 @@ export const IncomeCategoriesModal = ({
         fullName = `${parent.name} > ${pendingDelete.name}`
       }
 
-      // Move transactions to Uncategorized
-      if (isSub) {
-        await supabase.from('transactions').update({ category: 'Uncategorized' }).eq('category', fullName)
-      } else {
-        await supabase.from('transactions').update({ category: 'Uncategorized' }).or(`category.eq."${fullName}",category.like."${fullName} > %"`)
-      }
-
-      const { error } = await supabase.from('categories').delete().eq('id', pendingDelete.id)
-      if (error) throw error
-
-      showToast('Category deleted and transactions moved to Uncategorized', 'success')
-      setPendingDelete(null)
-      
-      await fetchCategories()
-      if (fetchRecentTransactions) await fetchRecentTransactions({ limit: 50, offset: 0, append: false })
-      if (fetchMonthlyData) await fetchMonthlyData()
-    } catch (error) {
-      showToast('Cannot delete category: ' + error.message, 'error')
+      const res = await onDeleteCategory({
+        categoryId: pendingDelete.id,
+        fullName,
+        isSub
+      })
+      if (res?.success) setPendingDelete(null)
     } finally {
       setSaving(false)
     }
@@ -108,48 +96,24 @@ export const IncomeCategoriesModal = ({
   const handleUpdateCategory = async (id) => {
     if (!editValue.trim()) return setEditingItemId(null)
     setSaving(true)
-    
+
     try {
       const category = categories.find(c => c.id === id)
       const oldName = category.name
       const newName = editValue.trim()
       const isSub = !!category.parent_id
-      
-      let oldFullName = oldName
-      let newFullName = newName
+      const parentName = isSub
+        ? categories.find(c => c.id === category.parent_id)?.name
+        : null
 
-      if (isSub) {
-        const parent = categories.find(c => c.id === category.parent_id)
-        oldFullName = `${parent.name} > ${oldName}`
-        newFullName = `${parent.name} > ${newName}`
-      }
-
-      // 1. Update category
-      const { error: catError } = await supabase
-        .from('categories')
-        .update({ name: newName })
-        .eq('id', id)
-      if (catError) throw catError
-
-      // 2. Cascade to transactions
-      if (isSub) {
-        await supabase.from('transactions').update({ category: newFullName }).eq('category', oldFullName)
-      } else {
-        await supabase.from('transactions').update({ category: newName }).eq('category', oldName)
-        const subs = getSubCategories(id)
-        for (const sub of subs) {
-          await supabase.from('transactions').update({ category: `${newName} > ${sub.name}` }).eq('category', `${oldName} > ${sub.name}`)
-        }
-      }
-
-      showToast('Category updated everywhere', 'success')
-      
-      await fetchCategories()
-      if (fetchRecentTransactions) await fetchRecentTransactions({ limit: 50, offset: 0, append: false })
-      if (fetchMonthlyData) await fetchMonthlyData()
-      
-    } catch (error) {
-      showToast(error.message, 'error')
+      await onRenameCategory({
+        categoryId: id,
+        oldName,
+        newName,
+        isSub,
+        parentName,
+        subCategories: isSub ? [] : getSubCategories(id)
+      })
     } finally {
       setSaving(false)
       setEditingItemId(null)

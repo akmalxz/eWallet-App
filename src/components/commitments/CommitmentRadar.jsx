@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { formatMYR } from '../../utils/formatters'
 import {
-  monthShortName, toMYDate, dayKey, dueDateForMonth, getPayCycle
+  monthShortName, toMYDate, dayKey
 } from '../../utils/dateHelpers'
 import { MarkPaidSheet } from './MarkPaidSheet'
 import { CommitmentFormSheet } from './CommitmentFormSheet'
@@ -20,11 +20,9 @@ import { Collapse } from '../shared/Collapse'
 import { ConfirmSheet } from '../shared/ConfirmSheet'
 
 export const CommitmentRadar = ({
-  profile,
   radarStats,
   schedule,
   commitments = [],
-  payments = [],
   accounts = [],
   saving = false,
   loading = false,
@@ -58,66 +56,38 @@ export const CommitmentRadar = ({
     shortfall = 0
   } = radarStats || {}
 
-  const scheduleSafe = schedule || {
+  const scheduleSafe = useMemo(() => schedule || {
     unpaidPeriods: [],
+    paidPeriods: [],
+    skippedPeriods: [],
     total: 0,
     needsAttention: [],
-    accountShortfalls: []
-  }
+    accountShortfalls: [],
+    paidCountByCommitment: new Map(),
+    paymentCountByCommitment: new Map(),
+    calendarDays: new Map()
+  }, [schedule])
 
   const getAccount = (id) => accounts.find((a) => a.id === id)
   const todayKey = dayKey(new Date())
-  
-  const { startDate: cycleStart, endDate: cycleEnd } = getPayCycle(
-    new Date(),
-    profile?.payday_type,
-    profile?.payday_date
+
+  const paidCommitments = useMemo(
+    () => scheduleSafe.paidPeriods || [],
+    [scheduleSafe.paidPeriods]
   )
-
-  const paidCommitments = useMemo(() => {
-    return commitments
-      .filter((c) => c.is_active)
-      .map((c) => {
-        const pmt = payments.find((p) => p.commitment_id === c.id && p.status === 'paid')
-        if (!pmt) return null
-        const due = dueDateForMonth(c.due_day_of_month, pmt.period_year, pmt.period_month - 1)
-        if (due >= cycleStart && due <= cycleEnd) return { comm: c, pmt, dueKey: dayKey(due) }
-        return null
-      })
-      .filter(Boolean)
-      .sort((a, b) => a.comm.due_day_of_month - b.comm.due_day_of_month)
-  }, [commitments, payments, cycleStart, cycleEnd])
-
-  const skippedCommitments = useMemo(() => {
-    return commitments
-      .filter((c) => c.is_active)
-      .map((c) => {
-        const pmt = payments.find((p) => p.commitment_id === c.id && p.status === 'skipped')
-        if (!pmt) return null
-        const due = dueDateForMonth(c.due_day_of_month, pmt.period_year, pmt.period_month - 1)
-        if (due >= cycleStart && due <= cycleEnd) return { comm: c, pmt, dueKey: dayKey(due) }
-        return null
-      })
-      .filter(Boolean)
-      .sort((a, b) => a.comm.due_day_of_month - b.comm.due_day_of_month)
-  }, [commitments, payments, cycleStart, cycleEnd])
-
+  const skippedCommitments = useMemo(
+    () => scheduleSafe.skippedPeriods || [],
+    [scheduleSafe.skippedPeriods]
+  )
   const hasAnyCommitments = commitments.length > 0
-
-  const paymentCountByCommitment = useMemo(() => {
-    const map = new Map()
-    for (const p of payments) map.set(p.commitment_id, (map.get(p.commitment_id) || 0) + 1)
-    return map
-  }, [payments])
-
-  const paidCountByCommitment = useMemo(() => {
-    const map = new Map()
-    for (const p of payments) {
-      if (p.status !== 'paid') continue
-      map.set(p.commitment_id, (map.get(p.commitment_id) || 0) + 1)
-    }
-    return map
-  }, [payments])
+  const paymentCountByCommitment = useMemo(
+    () => scheduleSafe.paymentCountByCommitment || new Map(),
+    [scheduleSafe.paymentCountByCommitment]
+  )
+  const paidCountByCommitment = useMemo(
+    () => scheduleSafe.paidCountByCommitment || new Map(),
+    [scheduleSafe.paidCountByCommitment]
+  )
 
   const sortedAllBills = useMemo(() => {
     const active = commitments.filter(c => c.is_active)
@@ -417,8 +387,6 @@ export const CommitmentRadar = ({
         {/* Calendar */}
         <BillsCalendar
           schedule={scheduleSafe}
-          payments={payments}
-          commitments={commitments}
           selectedDate={selectedDate}
           onSelectDate={handleSelectDate}
           todayKey={todayKey}
@@ -480,9 +448,9 @@ export const CommitmentRadar = ({
                       menuActions={billMenuActions(period.commitment, period)}
                     />
                   ))}
-                  {paidPeriodsForSelectedDate.map(({ comm, pmt }) => (
+                  {paidPeriodsForSelectedDate.map(({ commitment: comm, pmt }) => (
                     <PaidBillRow
-                      key={`paid-${comm.id}`}
+                      key={`paid-${comm.id}-${pmt.id}`}
                       commitment={comm}
                       account={getAccount(comm.account_id)}
                       saving={saving}
@@ -546,9 +514,9 @@ export const CommitmentRadar = ({
 
             <Collapse open={showPaid}>
               <div className="mt-1 flex flex-col">
-                {otherPaidCommitments.map(({ comm, pmt }) => (
+                {otherPaidCommitments.map(({ commitment: comm, pmt }) => (
                   <PaidBillRow
-                    key={comm.id}
+                    key={`${comm.id}-${pmt.id}`}
                     commitment={comm}
                     account={getAccount(comm.account_id)}
                     saving={saving}
@@ -577,8 +545,8 @@ export const CommitmentRadar = ({
 
             <Collapse open={showSkipped}>
               <div className="mt-1 flex flex-col">
-                {skippedCommitments.map(({ comm, pmt }) => (
-                  <div key={comm.id} className="flex items-center justify-between py-3 border-b border-line/30 last:border-0 gap-2">
+                {skippedCommitments.map(({ commitment: comm, pmt }) => (
+                  <div key={`${comm.id}-${pmt.id}`} className="flex items-center justify-between py-3 border-b border-line/30 last:border-0 gap-2">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <CircleSlash className="w-4 h-4 text-fg-subtle shrink-0" />
                       <span className="text-sm font-bold text-fg-muted truncate">{comm.name}</span>

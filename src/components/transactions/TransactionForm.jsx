@@ -4,9 +4,9 @@ import {
   AlertCircle, Loader2, ChevronDown, Info,
   ArrowUpRight, ArrowDownRight, ArrowRight,
 } from 'lucide-react'
-import { supabase } from '../../lib/supabaseClient'
 import { SlidingSegmentedControl } from '../shared/SlidingSegmentedControl'
 import { validateTransaction } from '../../utils/transactions/validateTransaction'
+import { isSavingsContributionCategory } from '../../utils/analytics/transactionClassifier'
 
 const TX_TYPE_ITEMS = [
   { id: 'expense',  label: 'Expense' },
@@ -37,10 +37,7 @@ export function TransactionForm({
   accounts = [],
   mainCategories = [],
   getSubCategories,
-  fetchAccounts,
-  fetchRecentTransactions,
-  fetchMonthlyData,
-  showToast,
+  onCreateTransaction,
   onSuccess,                 
   onCancel,                  
   submitLabel = 'Log Transaction',
@@ -101,14 +98,10 @@ export function TransactionForm({
 
   const showCategory = txType !== 'transfer'
 
-  const isSavingsCategory = useMemo(() => {
-    if (txType !== 'expense') return false
-    const lower = (category || '').toLowerCase().trim()
-    if (!lower.startsWith('savings > ')) return false
-    const sub = lower.replace('savings > ', '').trim()
-    return ['asb', 'asnb', 'asm', 'tabung haji', 'tabunghaji', 'epf', 'prs']
-      .some(kw => sub.includes(kw))
-  }, [txType, category])
+  const isSavingsCategory = useMemo(
+    () => txType === 'expense' && isSavingsContributionCategory(category),
+    [txType, category]
+  )
 
   const clearError = (field) => {
     if (!errors[field]) return
@@ -167,29 +160,18 @@ export function TransactionForm({
         needs_review: false,
       }
 
-      const { error } = await supabase.from('transactions').insert([payload])
-      if (error) throw error
+      const res = await onCreateTransaction(payload)
+      if (res?.success) {
+        setRawAmount('')
+        setDescription('')
+        setCategory('uncategorized')
+        setErrors({})
 
-      showToast('Transaction logged successfully!', 'success')
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+        amountRef.current?.focus()
 
-      setRawAmount('')
-      setDescription('')
-      setCategory('uncategorized')
-      setErrors({})
-      
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-      amountRef.current?.focus()
-
-      if (onSuccess) onSuccess(payload.description)
-      
-      await Promise.all([
-        fetchRecentTransactions(),
-        fetchAccounts(),
-        fetchMonthlyData()
-      ])
-      
-    } catch (err) {
-      showToast('Error saving transaction: ' + err.message, 'error')
+        if (onSuccess) onSuccess(payload.description)
+      }
     } finally {
       setSaving(false)
     }

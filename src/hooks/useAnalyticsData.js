@@ -1,7 +1,7 @@
 // src/hooks/useAnalyticsData.js
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabaseClient'
-import { isCommitmentPayment } from '../utils/analytics/burnRateEngine'
+import { partitionTransactions } from '../utils/analytics/transactionClassifier'
 
 export const useAnalyticsData = (user, showToast) => {
   const [rawTransactions, setRawTransactions] = useState([])
@@ -73,35 +73,10 @@ export const useAnalyticsData = (user, showToast) => {
   // classification analogue of the same fix applied in
   // `useSavingsRate`.)
   // ----------------------------------------------------------
-  const { expenses, everydayExpenses, income } = useMemo(() => {
-    const exp = []
-    const everydayExp = []
-    const inc = []
-
-    for (const tx of rawTransactions) {
-      const isIncomeCat =
-        (tx.category || '').toLowerCase().startsWith('income')
-
-      // Category-based income takes priority regardless of shape.
-      if (isIncomeCat) {
-        inc.push(tx)
-        continue
-      }
-
-      const hasSource = !!tx.source_account_id
-      const hasDest = !!tx.destination_account_id
-
-      if (hasSource && !hasDest) {
-        exp.push(tx)
-        if (!isCommitmentPayment(tx)) everydayExp.push(tx)
-      } else if (!hasSource && hasDest) {
-        inc.push(tx)
-      }
-      // transfers (both set) fall through: excluded
-    }
-
-    return { expenses: exp, everydayExpenses: everydayExp, income: inc }
-  }, [rawTransactions])
+  const { expenses, everydayExpenses, income } = useMemo(
+    () => partitionTransactions(rawTransactions),
+    [rawTransactions]
+  )
 
   return {
     rawTransactions,

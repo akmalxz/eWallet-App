@@ -8,10 +8,7 @@ export function LogItemPage({
   onAddAccount,
   mainCategories,
   getSubCategories,
-  fetchAccounts,
-  fetchRecentTransactions,
-  fetchMonthlyData,
-  showToast,
+  onCreateTransaction,
   initialAccountId
 }) {
   if (!accounts || accounts.length === 0) {
@@ -57,10 +54,7 @@ export function LogItemPage({
         accounts={accounts}
         mainCategories={mainCategories}
         getSubCategories={getSubCategories}
-        fetchAccounts={fetchAccounts}
-        fetchRecentTransactions={fetchRecentTransactions}
-        fetchMonthlyData={fetchMonthlyData}
-        showToast={showToast}
+        onCreateTransaction={onCreateTransaction}
         initialAccountId={initialAccountId}
       />
     </div>

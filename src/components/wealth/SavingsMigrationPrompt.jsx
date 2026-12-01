@@ -1,32 +1,15 @@
 // src/components/wealth/SavingsMigrationPrompt.jsx
 import { useState, useMemo } from 'react'
 import { ArrowRight, TrendingUp } from 'lucide-react'
-import { supabase } from '../../lib/supabaseClient'
 import { formatMYR } from '../../utils/formatters'
+import { isSavingsContributionCategory } from '../../utils/analytics/transactionClassifier'
 import { ConfirmSheet } from '../shared/ConfirmSheet'
-
-// Subcategories that indicate a genuine savings contribution (not a gift,
-// donation, or other expense disguised with a "Savings" parent). Matched
-// case-insensitively against the subcategory after "Savings > ".
-const SAVINGS_SUBCATEGORY_KEYWORDS = [
-  'asb', 'asnb', 'asm', 'tabung haji', 'tabunghaji', 'epf', 'prs'
-]
-
-const isSavingsSubcategory = (category) => {
-  const lower = (category || '').toLowerCase().trim()
-  if (!lower.startsWith('savings > ')) return false
-  const sub = lower.replace('savings > ', '').trim()
-  return SAVINGS_SUBCATEGORY_KEYWORDS.some(kw => sub.includes(kw))
-}
 
 export const SavingsMigrationPrompt = ({
   user,
   transactions = [],
   accounts = [],
-  showToast,
-  fetchRecentTransactions,
-  fetchAccounts,
-  fetchMonthlyData
+  onMigrateSavings
 }) => {
   const [dismissed, setDismissed] = useState(() => {
     if (!user?.id) return false
@@ -44,7 +27,7 @@ export const SavingsMigrationPrompt = ({
         tx.source_account_id &&
         !tx.destination_account_id &&
         !tx.needs_review &&
-        isSavingsSubcategory(tx.category)
+        isSavingsContributionCategory(tx.category)
     )
     }, [transactions])
 
@@ -78,28 +61,8 @@ export const SavingsMigrationPrompt = ({
     setConverting(true)
     try {
       const ids = candidates.map(tx => tx.id)
-      const { error } = await supabase
-        .from('transactions')
-        .update({
-          destination_account_id: destination.id,
-          category: 'Transfer'
-        })
-        .in('id', ids)
-
-      if (error) throw error
-
-      showToast(
-        `Converted ${ids.length} savings contribution${ids.length === 1 ? '' : 's'} to transfers`,
-        'success'
-      )
-      setShowConfirm(false)
-      await Promise.all([
-        fetchRecentTransactions?.(),
-        fetchAccounts?.(),
-        fetchMonthlyData?.()
-      ])
-    } catch (err) {
-      showToast('Conversion failed: ' + err.message, 'error')
+      const res = await onMigrateSavings?.(ids, destination.id)
+      if (res?.success) setShowConfirm(false)
     } finally {
       setConverting(false)
     }

@@ -9,6 +9,9 @@ import {
 } from '../dateHelpers'
 import { resolveAccountScope } from '../accounts/accountScope'
 import { computeCommitmentSchedule } from '../commitments/commitmentSchedule'
+import { isCommitmentPayment, isRealExpense } from './transactionClassifier'
+
+export { isCommitmentPayment, isRealExpense }
 
 export const TIGHT_THRESHOLD = 0.90
 export const CRITICAL_RUNWAY_DAYS = 7
@@ -29,22 +32,6 @@ export const trimmedMean = (values, trimFraction = PREV_CYCLE_TRIM_FRACTION) => 
     return sorted.reduce((a, b) => a + b, 0) / sorted.length
   }
   return trimmed.reduce((s, v) => s + v, 0) / trimmed.length
-}
-
-export const isCommitmentPayment = (tx) => {
-  if (!tx) return false
-  const meta = tx.metadata
-  if (meta && typeof meta === 'object' && meta.commitment_id) return true
-  const cat = (tx.category || '').trim()
-  return cat === 'Commitments'
-}
-
-export const isRealExpense = (tx) => {
-  if (!tx) return false
-  if (!tx.source_account_id) return false
-  if (tx.destination_account_id) return false
-  const amt = Number(tx.amount) || 0
-  return amt > 0
 }
 
 // Liquidity helpers

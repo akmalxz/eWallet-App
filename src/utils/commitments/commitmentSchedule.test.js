@@ -676,4 +676,57 @@ describe('computeCommitmentSchedule', () => {
     // The period should be due Oct 15, not Oct 1.
     expect(toMYDate(result.unpaidPeriods[0].dueDate).getUTCDate()).toBe(15)
   })
+
+  // --- Unified cycle projection (paid, skipped, counts, calendar) ---
+
+  it('returns current-cycle paidPeriods even when prior months were also paid', () => {
+    const result = computeCommitmentSchedule({
+      commitments: [commitment('c1', 120, 15)],
+      payments: [
+        paid('c1', 2026, 8),
+        paid('c1', 2026, 9),
+        paid('c1', 2026, 10)
+      ],
+      accounts: [ACC_A],
+      scopeAccountId: 'all',
+      now: d(2026, 9, 20), // Oct 20 MY
+      horizon: d(2026, 9, 31)
+    })
+
+    expect(result.paidPeriods).toHaveLength(1)
+    expect(result.paidPeriods[0].pmt.id).toBe('p-c1-2026-10')
+    expect(result.paidPeriods[0].periodMonth).toBe(10)
+    expect(result.paidCountByCommitment.get('c1')).toBe(3)
+    expect(result.paymentCountByCommitment.get('c1')).toBe(3)
+  })
+
+  it('returns current-cycle skippedPeriods and populates calendarDays', () => {
+    const result = computeCommitmentSchedule({
+      commitments: [
+        commitment('c1', 100, 10),
+        commitment('c2', 250, 20)
+      ],
+      payments: [
+        ...payHistory('c1', 2026, 10),
+        ...payHistory('c2', 2026, 10),
+        paid('c1', 2026, 10),
+        skipped('c2', 2026, 10)
+      ],
+      accounts: [ACC_A],
+      scopeAccountId: 'all',
+      now: d(2026, 9, 15), // Oct 15 MY
+      horizon: d(2026, 9, 31)
+    })
+
+    expect(result.paidPeriods).toHaveLength(1)
+    expect(result.paidPeriods[0].commitmentId).toBe('c1')
+    expect(result.skippedPeriods).toHaveLength(1)
+    expect(result.skippedPeriods[0].commitmentId).toBe('c2')
+    expect(result.calendarDays.get('2026-10-10')).toEqual({
+      unpaid: 0,
+      paid: 1,
+      unpaidTotal: 0,
+      paidTotal: 100
+    })
+  })
 })

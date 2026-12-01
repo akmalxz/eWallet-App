@@ -67,8 +67,9 @@ export function ProfilePage({
   onNavigate,
   fetchAccounts,
   fetchCategories,
-  fetchRecentTransactions, // <-- Added
   fetchMonthlyData,
+  onRenameCategory,
+  onDeleteCategory,
 }) {
   const [prevInitialModal, setPrevInitialModal] = useState(initialModal)
   const [activeModal, setActiveModal] = useState(initialModal)
@@ -149,8 +150,8 @@ export function ProfilePage({
           categories={categories}
           closeModal={closeModal}
           fetchCategories={fetchCategories}
-          fetchRecentTransactions={fetchRecentTransactions} // <-- Passed down
-          fetchMonthlyData={fetchMonthlyData}               // <-- Passed down
+          onRenameCategory={onRenameCategory}
+          onDeleteCategory={onDeleteCategory}
           showToast={showToast}
         />
       )}
@@ -161,8 +162,8 @@ export function ProfilePage({
           categories={categories}
           closeModal={closeModal}
           fetchCategories={fetchCategories}
-          fetchRecentTransactions={fetchRecentTransactions} // <-- Passed down
-          fetchMonthlyData={fetchMonthlyData}               // <-- Passed down
+          onRenameCategory={onRenameCategory}
+          onDeleteCategory={onDeleteCategory}
           showToast={showToast}
         />
       )}
