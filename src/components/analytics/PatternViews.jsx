@@ -6,11 +6,10 @@ import {
 } from 'lucide-react'
 import { formatMYR } from '../../utils/formatters'
 import {
-  toMYDate, WEEKDAY_LABELS, daysInMonth, dayKey,
-  nextPayday, daysBetweenMY, getPayCycle
+  toMYDate, WEEKDAY_LABELS, daysInMonth, dayKey, getPayCycle
 } from '../../utils/dateHelpers'
 import { isCommitmentPayment, trimmedMean } from '../../utils/analytics/burnRateEngine'
-import { computeCommitmentSchedule } from '../../utils/commitments/commitmentSchedule'
+import { computeSpendableCash } from '../../utils/accounts/accountPortfolio'
 import { useChartTheme } from '../../hooks/useChartTheme'
 import { EmptyState } from './AnalyticsShared'
 import { AccountCard } from '../shared/AccountCard'
@@ -799,49 +798,16 @@ const CalendarHeatmap = ({
   // ------------------------------------------------------------
   // Spendable Liquid Cash (All accounts except savings / locked)
   // ------------------------------------------------------------
-  const spendableCashData = useMemo(() => {
-    const nonSavingsAccounts = (accounts || []).filter((a) => {
-      if (a.is_archived) return false
-      const cls = (a.classification || '').toLowerCase()
-      // Exclude savings, fixed unit trusts (ASB), pilgrimage (TH), investments, and credit cards
-      return !['savings', 'fixed_price_ut', 'pilgrimage', 'investment', 'credit'].includes(cls)
-    })
-
-    const nonSavingsBal = nonSavingsAccounts.reduce(
-      (sum, a) => sum + (Number(a.balance) || 0),
-      0
-    )
-
-    const payday = nextPayday(
-      new Date(),
-      () => false,
-      profile?.payday_type,
-      profile?.payday_date
-    )
-    const days = Math.max(1, daysBetweenMY(new Date(), payday))
-
-    const schedule = computeCommitmentSchedule({
-      commitments: commitments || [],
-      payments: commitmentPayments || [],
-      accounts: accounts || [],
-      scopeAccountId: 'all',
-      now: new Date(),
-      horizon: payday,
-      paydayType: profile?.payday_type,
-      paydayDate: profile?.payday_date
-    })
-
-    const bills = schedule?.total || 0
-    const freeCash = Math.max(0, nonSavingsBal - bills)
-
-    return {
-      spendableCash: freeCash,
-      nonSavingsBalance: nonSavingsBal,
-      unpaidBills: bills,
-      daysToPayday: days,
-      accountCount: nonSavingsAccounts.length
-    }
-  }, [accounts, commitments, commitmentPayments, profile])
+  const spendableCashData = useMemo(
+    () =>
+      computeSpendableCash({
+        accounts,
+        commitments,
+        commitmentPayments,
+        profile
+      }),
+    [accounts, commitments, commitmentPayments, profile]
+  )
 
   // Build month grid & spending map
   const monthData = useMemo(() => {

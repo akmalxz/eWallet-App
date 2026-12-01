@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback } from 'react'
 import {
   ChevronDown, ChevronUp, Loader2, CheckCircle2, Receipt, User, Users
 } from 'lucide-react'
-import { supabase } from '../../lib/supabaseClient'
+import { supabaseSplitRepository } from '../../lib/split/supabaseSplitRepository'
 import { formatMYR } from '../../utils/formatters'
 
 const PAGE_SIZE = 20
@@ -21,70 +21,14 @@ export function SessionHistory({ user }) {
     if (!user?.id) return
     setLoading(true)
     try {
-      // No host_id filter — RLS returns only sessions the user can read.
-      const { data: sessionRows, error: sessErr } = await supabase
-        .from('split_sessions')
-        .select('id, merchant, total, subtotal, tax, service_charge, created_at, settled_at, host_id')
-        .eq('status', 'settled')
-        .order('settled_at', { ascending: false, nullsFirst: false })
-        .limit(currentLimit + 1)
-
-      if (sessErr) throw sessErr
-
-      const rows = sessionRows || []
-      const hasMoreFlag = rows.length > currentLimit
-      const visible = rows.slice(0, currentLimit)
-
-      setHasMore(hasMoreFlag)
-      setSessions(visible)
-
-      if (visible.length === 0) {
-        setDebtsBySession({})
-        setNameMap({})
-        return
-      }
-
-      const sessionIds = visible.map(s => s.id)
-
-      const { data: debtRows } = await supabase
-        .from('split_debts')
-        .select('id, session_id, amount, status, debtor_user_id, debtor_contact_id')
-        .in('session_id', sessionIds)
-
-      const grouped = {}
-      ;(debtRows || []).forEach(d => {
-        if (!grouped[d.session_id]) grouped[d.session_id] = []
-        grouped[d.session_id].push(d)
-      })
-      setDebtsBySession(grouped)
-
-      const userIds = new Set()
-      const contactIds = new Set()
-      ;(debtRows || []).forEach(d => {
-        if (d.debtor_user_id) userIds.add(d.debtor_user_id)
-        if (d.debtor_contact_id) contactIds.add(d.debtor_contact_id)
-      })
-      visible.forEach(s => {
-        if (s.host_id && s.host_id !== user.id) userIds.add(s.host_id)
-      })
-
-      const [profilesRes, contactsRes] = await Promise.all([
-        userIds.size
-          ? supabase.from('profiles').select('id, first_name, username').in('id', [...userIds])
-          : Promise.resolve({ data: [] }),
-        contactIds.size
-          ? supabase.from('contacts').select('id, name').in('id', [...contactIds])
-          : Promise.resolve({ data: [] })
-      ])
-
-      const nMap = {}
-      ;(profilesRes.data || []).forEach(p => {
-        nMap[p.id] = p.first_name || p.username || 'Unknown'
-      })
-      ;(contactsRes.data || []).forEach(c => {
-        nMap[c.id] = c.name || 'Guest'
-      })
-      setNameMap(nMap)
+      const res = await supabaseSplitRepository.fetchSettledHistory(
+        user.id,
+        currentLimit
+      )
+      setHasMore(res.hasMore)
+      setSessions(res.sessions)
+      setDebtsBySession(res.debtsBySession)
+      setNameMap(res.nameMap)
     } catch {
       // Best-effort
     } finally {

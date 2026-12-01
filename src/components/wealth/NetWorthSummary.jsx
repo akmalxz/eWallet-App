@@ -5,57 +5,31 @@ import {
   BarChart3, CreditCard, ChevronDown
 } from 'lucide-react'
 import { formatMYR } from '../../utils/formatters'
+import { groupAccountsForNetWorth } from '../../utils/accounts/accountPortfolio'
 
-const CLASS_META = {
-  hub:            { icon: Landmark,   label: 'Main Hub',      kind: 'asset',     color: 'text-blue-500' },
-  ewallet:        { icon: Wallet,     label: 'Daily eWallet', kind: 'asset',     color: 'text-purple-500' },
-  digital_bank:   { icon: Activity,   label: 'Digital Bank',  kind: 'asset',     color: 'text-emerald-500' },
-  savings:        { icon: PiggyBank,  label: 'Savings',       kind: 'asset',     color: 'text-amber-500' },
-  fixed_price_ut: { icon: TrendingUp, label: 'ASB / ASM',     kind: 'asset',     color: 'text-sky-500' },
-  pilgrimage:     { icon: Compass,    label: 'Tabung Haji',   kind: 'asset',     color: 'text-teal-500' },
-  investment:     { icon: BarChart3,  label: 'Investment',    kind: 'asset',     color: 'text-violet-500' },
-  credit:         { icon: CreditCard, label: 'Credit Card',   kind: 'liability', color: 'text-rose-500' }
+const ICONS_BY_NAME = {
+  Landmark,
+  Wallet,
+  Activity,
+  PiggyBank,
+  TrendingUp,
+  Compass,
+  BarChart3,
+  CreditCard
 }
 
 export const NetWorthSummary = ({ accounts = [], hideMoney = false }) => {
   const [expandedKey, setExpandedKey] = useState(null)
 
-  const active = useMemo(
-    () => accounts.filter(a => !a.is_archived),
+  const { active, assets, liabilities, totalAssets, totalLiabilities } = useMemo(
+    () => groupAccountsForNetWorth(accounts),
     [accounts]
   )
-
-  const { assets, liabilities, totalAssets, totalLiabilities } = useMemo(() => {
-    const byClass = new Map()
-    for (const acc of active) {
-      const key = acc.classification || 'hub'
-      const existing = byClass.get(key) || { total: 0, accounts: [] }
-      existing.total += Number(acc.balance) || 0
-      existing.accounts.push(acc)
-      byClass.set(key, existing)
-    }
-
-    const groups = [...byClass.entries()].map(([key, { total, accounts }]) => ({
-      key,
-      total,
-      accounts: accounts.sort((a, b) => (Number(b.balance) || 0) - (Number(a.balance) || 0)),
-      count: accounts.length,
-      ...(CLASS_META[key] || { icon: Landmark, label: key, kind: 'asset', color: 'text-fg-subtle' })
-    }))
-
-    const assets = groups.filter(g => g.kind === 'asset').sort((a, b) => b.total - a.total)
-    const liabilities = groups.filter(g => g.kind === 'liability').sort((a, b) => a.total - b.total)
-    
-    const totalAssets = assets.reduce((s, g) => s + g.total, 0)
-    const totalLiabilities = Math.abs(liabilities.reduce((s, g) => s + g.total, 0))
-
-    return { assets, liabilities, totalAssets, totalLiabilities }
-  }, [active])
 
   if (active.length === 0) return null
 
   const renderGroup = (g) => {
-    const Icon = g.icon
+    const Icon = ICONS_BY_NAME[g.iconName] || Landmark
     const isOpen = expandedKey === g.key
     const owed = g.kind === 'liability' && g.total < 0
     

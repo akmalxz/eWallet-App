@@ -5,7 +5,9 @@ import {
   ChevronDown, HandCoins, Wallet, Trash2, Check, X, ChevronRight,
   RefreshCw, AlertTriangle
 } from 'lucide-react'
-import { supabase } from '../../lib/supabaseClient'
+import { createSplitDebtsController } from '../../lib/split/createSplitDebtsController'
+import { supabaseSplitRepository } from '../../lib/split/supabaseSplitRepository'
+import { groupDebtsByCounterparty } from '../../utils/split/splitSettlement'
 import { formatMYR } from '../../utils/formatters'
 import { ConfirmSheet } from '../shared/ConfirmSheet'
 import { DebtDetailSheet } from './DebtDetailSheet'
@@ -29,67 +31,42 @@ export function DebtHub({ user, showToast, onDebtsChanged }) {
   const [detailDebt, setDetailDebt] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
 
+  const userId = user?.id
+  const controller = useMemo(
+    () =>
+      createSplitDebtsController({
+        repository: supabaseSplitRepository,
+        userId
+      }),
+    [userId]
+  )
+
   const notifyChanged = useCallback(() => {
     window.dispatchEvent(new CustomEvent('debts-changed'))
     onDebtsChanged?.()
   }, [onDebtsChanged])
+
+  const applySnapshot = useCallback((snapshot) => {
+    if (!snapshot) return
+    setDebts(snapshot.debts)
+    setProfileMap(snapshot.profileMap)
+    setContactMap(snapshot.contactMap)
+    setSessionMap(snapshot.sessionMap)
+  }, [])
 
   const fetchDebts = useCallback(async (opts = {}) => {
     const { silent = false } = opts
     if (!silent) setLoading(true)
     setError(null)
     try {
-      const { data: debtRows, error: debtErr } = await supabase
-        .from('split_debts')
-        .select('id, amount, status, created_at, creditor_id, debtor_user_id, debtor_contact_id, session_id, debtor_marked_paid_at, dispute_status, dispute_reason')
-        .or(`creditor_id.eq.${user.id},debtor_user_id.eq.${user.id}`)
-        .in('status', ['pending', 'pending_confirmation'])
-        .order('created_at', { ascending: false })
-
-      if (debtErr) throw debtErr
-      const rows = debtRows || []
-      setDebts(rows)
-
-      const userIds = new Set()
-      const contactIds = new Set()
-      const sessionIds = new Set()
-      rows.forEach(r => {
-        if (r.debtor_user_id) userIds.add(r.debtor_user_id)
-        if (r.creditor_id) userIds.add(r.creditor_id)
-        if (r.debtor_contact_id) contactIds.add(r.debtor_contact_id)
-        if (r.session_id) sessionIds.add(r.session_id)
-      })
-      userIds.delete(user.id)
-
-      const [profilesRes, contactsRes, sessionsRes] = await Promise.all([
-        userIds.size
-          ? supabase.from('profiles').select('id, first_name, username').in('id', [...userIds])
-          : Promise.resolve({ data: [] }),
-        contactIds.size
-          ? supabase.from('contacts').select('id, name').in('id', [...contactIds])
-          : Promise.resolve({ data: [] }),
-        sessionIds.size
-          ? supabase.from('split_sessions').select('id, merchant, subtotal, tax, service_charge, total, created_at').in('id', [...sessionIds])
-          : Promise.resolve({ data: [] })
-      ])
-
-      const pMap = {}
-      ;(profilesRes.data || []).forEach(p => { pMap[p.id] = p })
-      setProfileMap(pMap)
-
-      const cMap = {}
-      ;(contactsRes.data || []).forEach(c => { cMap[c.id] = c })
-      setContactMap(cMap)
-
-      const sMap = {}
-      ;(sessionsRes.data || []).forEach(s => { sMap[s.id] = s })
-      setSessionMap(sMap)
+      const snapshot = await controller.loadActiveDebts()
+      applySnapshot(snapshot)
     } catch (err) {
       setError(err.message)
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [user.id])
+  }, [controller, applySnapshot])
 
   const handleRefresh = async () => {
     if (refreshing) return
@@ -139,56 +116,27 @@ export function DebtHub({ user, showToast, onDebtsChanged }) {
     return keys.size
   }, [youOweDebts])
 
-  const groupedOwedToYou = useMemo(() => {
-    const groups = {}
-    for (const debt of owedToYouDebts) {
-      const key = debt.debtor_user_id || debt.debtor_contact_id
-      if (!key) continue
-      if (!groups[key]) {
-        const profile = debt.debtor_user_id ? profileMap[debt.debtor_user_id] : null
-        const contact = debt.debtor_contact_id ? contactMap[debt.debtor_contact_id] : null
-        groups[key] = {
-          id: key,
-          type: debt.debtor_user_id ? 'user' : 'ghost',
-          name: profile
-            ? (profile.first_name || profile.username || 'Unknown')
-            : (contact?.name || 'Unknown'),
-          total: 0,
-          awaitingCount: 0,
-          debts: []
-        }
-      }
-      groups[key].total += Number(debt.amount) || 0
-      if (debt.status === 'pending_confirmation') groups[key].awaitingCount++
-      groups[key].debts.push(debt)
-    }
-    return Object.values(groups).sort((a, b) => b.total - a.total)
-  }, [owedToYouDebts, profileMap, contactMap])
+  const groupedOwedToYou = useMemo(
+    () =>
+      groupDebtsByCounterparty({
+        debts: owedToYouDebts,
+        side: 'owed_to_you',
+        profileMap,
+        contactMap
+      }),
+    [owedToYouDebts, profileMap, contactMap]
+  )
 
-  const groupedYouOwe = useMemo(() => {
-    const groups = {}
-    for (const debt of youOweDebts) {
-      const key = debt.creditor_id
-      if (!key) continue
-      if (!groups[key]) {
-        const profile = profileMap[key]
-        groups[key] = {
-          id: key,
-          type: 'user',
-          name: profile
-            ? (profile.first_name || profile.username || 'Unknown')
-            : 'Someone',
-          total: 0,
-          awaitingCount: 0,
-          debts: []
-        }
-      }
-      groups[key].total += Number(debt.amount) || 0
-      if (debt.status === 'pending_confirmation') groups[key].awaitingCount++
-      groups[key].debts.push(debt)
-    }
-    return Object.values(groups).sort((a, b) => b.total - a.total)
-  }, [youOweDebts, profileMap])
+  const groupedYouOwe = useMemo(
+    () =>
+      groupDebtsByCounterparty({
+        debts: youOweDebts,
+        side: 'you_owe',
+        profileMap,
+        contactMap
+      }),
+    [youOweDebts, profileMap, contactMap]
+  )
 
   const totalAwaitingConfirm = owedToYouDebts.filter(d => d.status === 'pending_confirmation').length
 
@@ -196,15 +144,10 @@ export function DebtHub({ user, showToast, onDebtsChanged }) {
     if (!confirmDebt) return
     setSettling(true)
     try {
-      const { data, error: rpcErr } = await supabase.rpc('settle_split_debt', {
-        p_debt_id: confirmDebt.id
-      })
-      if (rpcErr) throw rpcErr
-      if (!data?.success) throw new Error('Settlement failed')
-
+      const snapshot = await controller.settleDebt(confirmDebt.id)
       showToast(`Settled ${formatMYR(confirmDebt.amount)}`, 'success')
       setConfirmDebt(null)
-      await fetchDebts()
+      applySnapshot(snapshot)
       notifyChanged()
     } catch (err) {
       showToast('Failed to settle: ' + err.message, 'error')
@@ -216,13 +159,9 @@ export function DebtHub({ user, showToast, onDebtsChanged }) {
   const handleReject = async (debt) => {
     setRejectingId(debt.id)
     try {
-      const { data, error: rpcErr } = await supabase.rpc('reject_split_debt_confirmation', {
-        p_debt_id: debt.id
-      })
-      if (rpcErr) throw rpcErr
-      if (!data?.success) throw new Error('Reject failed')
+      const snapshot = await controller.rejectDebtConfirmation(debt.id)
       showToast('Moved back to pending', 'info')
-      await fetchDebts()
+      applySnapshot(snapshot)
       notifyChanged()
     } catch (err) {
       showToast('Failed to reject: ' + err.message, 'error')
@@ -234,13 +173,9 @@ export function DebtHub({ user, showToast, onDebtsChanged }) {
   const handleMarkPaid = async (debt) => {
     setMarkingPaidId(debt.id)
     try {
-      const { data, error: rpcErr } = await supabase.rpc('mark_split_debt_paid', {
-        p_debt_id: debt.id
-      })
-      if (rpcErr) throw rpcErr
-      if (!data?.success) throw new Error('Mark failed')
+      const snapshot = await controller.markDebtPaid(debt.id)
       showToast('Marked paid — waiting for confirmation', 'success')
-      await fetchDebts()
+      applySnapshot(snapshot)
       notifyChanged()
     } catch (err) {
       showToast('Failed: ' + err.message, 'error')
@@ -254,21 +189,10 @@ export function DebtHub({ user, showToast, onDebtsChanged }) {
     setDeleting(true)
     const sessionId = confirmDelete.sessionId
     try {
-      const { error: claimsErr } = await supabase
-        .from('split_claims').delete().eq('session_id', sessionId)
-      if (claimsErr) throw claimsErr
-
-      const { error: debtsErr } = await supabase
-        .from('split_debts').delete().eq('session_id', sessionId)
-      if (debtsErr) throw debtsErr
-
-      const { error: sessionErr } = await supabase
-        .from('split_sessions').delete().eq('id', sessionId)
-      if (sessionErr) throw sessionErr
-
+      const snapshot = await controller.deleteSession(sessionId)
       showToast('Session deleted', 'success')
       setConfirmDelete(null)
-      await fetchDebts()
+      applySnapshot(snapshot)
       notifyChanged()
     } catch (err) {
       showToast('Failed to delete: ' + err.message, 'error')

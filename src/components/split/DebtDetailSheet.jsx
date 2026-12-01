@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 import { formatMYR } from '../../utils/formatters'
+import { computeDebtDetailBreakdown } from '../../utils/split/splitSettlement'
 
 const MISMATCH_TOLERANCE = 0.005
 
@@ -169,20 +170,21 @@ export function DebtDetailSheet({
   if (!localDebt) return null
 
   const isDebtorMode = mode === 'debtor'
-  const tax = Number(session?.tax) || 0
-  const service = Number(session?.service_charge) || 0
-  const subtotal = Number(session?.subtotal) || 0
-
-  const myItemTotal = claims.reduce(
-    (s, c) => s + (Number(c.item_price) || 0) * (Number(c.share_weight) || 0),
-    0
-  )
-  const sharePct = subtotal > 0 ? myItemTotal / subtotal : 0
-  const myTax = tax * sharePct
-  const myService = service * sharePct
-  const computedTotal = myItemTotal + myTax + myService
-  const roundingDiff = Number(localDebt.amount) - computedTotal
-  const hasRounding = Math.abs(roundingDiff) >= MISMATCH_TOLERANCE
+  const {
+    tax,
+    service,
+    myItemTotal,
+    sharePct,
+    myTax,
+    myService,
+    roundingDiff,
+    hasRounding
+  } = computeDebtDetailBreakdown({
+    debt: localDebt,
+    session,
+    claims,
+    mismatchTolerance: MISMATCH_TOLERANCE
+  })
 
   const isAwaiting = localDebt.status === 'pending_confirmation'
   const disputeStatus = localDebt.dispute_status

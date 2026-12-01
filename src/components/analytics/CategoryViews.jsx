@@ -8,10 +8,10 @@ import { formatMYR } from '../../utils/formatters'
 import {
   toMYDate, dayKey, daysBetweenMY,
   startOfWeekMY, WEEKDAY_LABELS,
-  nextPayday, lastNCycles
+  lastNCycles
 } from '../../utils/dateHelpers'
 import { getCategoryColor } from '../../utils/analytics/categoryColors'
-import { computeCommitmentSchedule } from '../../utils/commitments/commitmentSchedule'
+import { computeSpendableDailyTarget } from '../../utils/accounts/accountPortfolio'
 import { Collapse } from '../shared/Collapse'
 import { AccountCard } from '../shared/AccountCard'
 import { SlidingSegmentedControl } from '../shared/SlidingSegmentedControl'
@@ -535,38 +535,20 @@ export const CategoryViews = ({
   // Spendable Liquid Cash Daily Target (Synchronized with Trends custom target)
   // ------------------------------------------------------------
   const dailyTarget = useMemo(() => {
+    let saved = null
     try {
-      const saved = localStorage.getItem('analytics_daily_limit')
-      if (saved && Number(saved) > 0) return Number(saved)
+      saved = localStorage.getItem('analytics_daily_limit')
     } catch {
       /* ignore */
     }
-
-    const nonSavingsAccounts = (accounts || []).filter((a) => {
-      if (a.is_archived) return false
-      const cls = (a.classification || '').toLowerCase()
-      return !['savings', 'fixed_price_ut', 'pilgrimage', 'investment', 'credit'].includes(cls)
-    })
-    const nonSavingsBal = nonSavingsAccounts.reduce((sum, a) => sum + (Number(a.balance) || 0), 0)
-
-    const payday = nextPayday(now, () => false, profile?.payday_type, profile?.payday_date)
-    const days = Math.max(1, daysBetweenMY(now, payday))
-
-    const schedule = computeCommitmentSchedule({
-      commitments: commitments || [],
-      payments: commitmentPayments || [],
-      accounts: accounts || [],
-      scopeAccountId: 'all',
+    return computeSpendableDailyTarget({
+      accounts,
+      commitments,
+      commitmentPayments,
+      profile,
       now,
-      horizon: payday,
-      paydayType: profile?.payday_type,
-      paydayDate: profile?.payday_date
+      customLimit: saved
     })
-
-    const bills = schedule?.total || 0
-    const freeCash = Math.max(0, nonSavingsBal - bills)
-    const pace = freeCash / days
-    return pace >= 15 ? Math.max(20, Math.round(pace / 5) * 5) : 50
   }, [accounts, commitments, commitmentPayments, profile, now])
 
   // ------------------------------------------------------------

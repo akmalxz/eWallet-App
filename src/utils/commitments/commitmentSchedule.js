@@ -6,7 +6,7 @@ import {
   daysBetweenMY,
   getPayCycle
 } from '../dateHelpers'
-import { resolveAccountScope } from '../accounts/accountScope'
+import { resolveAccountScope } from '../accounts/accountPortfolio'
 
 // How many calendar months back to look for unpaid periods
 const CARRY_OVER_MONTHS = 3

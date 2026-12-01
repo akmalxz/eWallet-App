@@ -7,6 +7,8 @@ import {
   HandCoins, Camera, Image as ImageIcon, RotateCcw, Wallet
 } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
+import { supabaseSplitRepository } from '../lib/split/supabaseSplitRepository'
+import { buildSplitLedger } from '../utils/split/splitSettlement'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock' // <-- Added for scroll locking
 import { DebtHub } from '../components/split/DebtHub'
 import { ItemReviewStep } from '../components/split/ItemReviewStep'
@@ -164,12 +166,12 @@ export function SplitBillPage({
 
   const refreshPendingCount = async () => {
     if (!user?.id) return
-    const { count } = await supabase
-      .from('split_debts')
-      .select('id', { count: 'exact', head: true })
-      .eq('creditor_id', user.id)
-      .in('status', ['pending', 'pending_confirmation'])
-    setPendingCount(count || 0)
+    try {
+      const count = await supabaseSplitRepository.fetchPendingCreditorCount(user.id)
+      setPendingCount(count)
+    } catch {
+      // Best-effort
+    }
   }
 
   useEffect(() => {
@@ -435,55 +437,15 @@ export function SplitBillPage({
   const handleOpenReview = () => {
     if (!receiptData || !isAllClaimed) return
 
-    const rawTotals = {}
-    sessionParticipants.forEach(p => rawTotals[p.id] = 0)
-
-    receiptData.items.forEach((item, index) => {
-      const claimants = claims[index] || []
-      if (claimants.length > 0) {
-        const splitPrice = item.price / claimants.length
-        claimants.forEach(id => {
-          if (rawTotals[id] !== undefined) rawTotals[id] += splitPrice
-        })
-      }
+    const finalLedger = buildSplitLedger({
+      items: receiptData.items,
+      claims,
+      participants: sessionParticipants,
+      subtotal,
+      tax: receiptData.tax || 0,
+      serviceCharge: receiptData.service_charge || 0,
+      hostId: user.id
     })
-
-    const totalExtras = (receiptData.tax || 0) + (receiptData.service_charge || 0)
-    let distributedExtras = 0
-    const finalLedger = []
-
-    sessionParticipants.forEach(person => {
-      const itemTotal = rawTotals[person.id]
-      if (itemTotal === 0) return
-
-      const proportion = itemTotal / subtotal
-      let extraShare = Math.round((totalExtras * proportion) * 100) / 100
-
-      distributedExtras += extraShare
-
-      finalLedger.push({
-        id: person.id,
-        name: person.name,
-        type: person.type,
-        items_total: itemTotal,
-        tax_share: extraShare,
-        final_owed: itemTotal + extraShare
-      })
-    })
-
-    const difference = Math.round((totalExtras - distributedExtras) * 100) / 100
-    if (difference !== 0 && finalLedger.length > 0) {
-      const hostIndex = finalLedger.findIndex(p => p.id === user.id)
-      const targetIndex = hostIndex !== -1
-        ? hostIndex
-        : finalLedger.reduce(
-            (best, p, i) =>
-              p.final_owed > finalLedger[best].final_owed ? i : best,
-            0
-          )
-      finalLedger[targetIndex].tax_share += difference
-      finalLedger[targetIndex].final_owed += difference
-    }
 
     setLedgerPreview(finalLedger)
     setShowReviewModal(true)
@@ -500,91 +462,15 @@ export function SplitBillPage({
     setIsLocking(true)
 
     try {
-      const { data: session, error: sessionErr } = await supabase
-        .from('split_sessions')
-        .insert({
-          host_id: user.id,
-          merchant: receiptData.merchant,
-          subtotal: receiptData.subtotal,
-          tax: receiptData.tax || 0,
-          service_charge: receiptData.service_charge || 0,
-          total: receiptData.total,
-          status: 'locked'
-        })
-        .select()
-        .single()
-
-      if (sessionErr) throw sessionErr
-
-      const claimsPayload = []
-      receiptData.items.forEach((item, index) => {
-        const claimants = claims[index] || []
-        const splitWeight = 1 / claimants.length
-
-        claimants.forEach(claimantId => {
-          const person = sessionParticipants.find(p => p.id === claimantId)
-          claimsPayload.push({
-            session_id: session.id,
-            item_name: item.name,
-            item_price: item.price,
-            user_id: person.type === 'user' ? person.id : null,
-            contact_id: person.type === 'ghost' ? person.id : null,
-            share_weight: splitWeight
-          })
-        })
+      const { loggedTransaction } = await supabaseSplitRepository.lockSession({
+        hostId: user.id,
+        receiptData,
+        claims,
+        participants: sessionParticipants,
+        ledgerPreview,
+        logToLedger,
+        logAccountId
       })
-
-      const debtsPayload = ledgerPreview
-        .filter(person => person.id !== user.id && person.final_owed > 0)
-        .map(person => ({
-          creditor_id: user.id,
-          debtor_user_id: person.type === 'user' ? person.id : null,
-          debtor_contact_id: person.type === 'ghost' ? person.id : null,
-          session_id: session.id,
-          amount: parseFloat(person.final_owed.toFixed(2)),
-          status: 'pending'
-        }))
-
-      const hostShare = ledgerPreview.find(p => p.id === user.id)?.final_owed || 0
-
-      let loggedTransaction = null
-      if (logToLedger && logAccountId && hostShare > 0) {
-        const { data: tx, error: txErr } = await supabase
-          .from('transactions')
-          .insert([{
-            user_id: user.id,
-            description: `[Split] ${receiptData.merchant}`,
-            amount: Number(hostShare.toFixed(2)),
-            source_account_id: logAccountId,
-            destination_account_id: null,
-            category: 'Food & Beverage',
-            needs_review: false,
-            metadata: {
-              split_session_id: session.id,
-              split_role: 'host',
-              auto_logged: true,
-              full_bill: Number(receiptData.total) || 0,
-              receivables: Number((receiptData.total - hostShare).toFixed(2))
-            }
-          }])
-          .select()
-          .single()
-
-        if (txErr) throw txErr
-        loggedTransaction = tx
-      }
-
-      if (claimsPayload.length > 0) {
-        const { error: claimsErr } = await supabase
-          .from('split_claims').insert(claimsPayload)
-        if (claimsErr) throw claimsErr
-      }
-
-      if (debtsPayload.length > 0) {
-        const { error: debtsErr } = await supabase
-          .from('split_debts').insert(debtsPayload)
-        if (debtsErr) throw debtsErr
-      }
 
       showToast(
         loggedTransaction

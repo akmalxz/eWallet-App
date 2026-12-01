@@ -7,7 +7,11 @@ import {
   getPayCycle,
   dayKey
 } from '../dateHelpers'
-import { resolveAccountScope } from '../accounts/accountScope'
+import {
+  resolveAccountScope,
+  isSemiLiquidAccount,
+  isLockedAccount
+} from '../accounts/accountPortfolio'
 import { computeCommitmentSchedule } from '../commitments/commitmentSchedule'
 import { isCommitmentPayment, isRealExpense } from './transactionClassifier'
 
@@ -34,10 +38,6 @@ export const trimmedMean = (values, trimFraction = PREV_CYCLE_TRIM_FRACTION) => 
   return trimmed.reduce((s, v) => s + v, 0) / trimmed.length
 }
 
-// Liquidity helpers
-const isSemiLiquid = (acc) => ['fixed_price_ut', 'pilgrimage'].includes(acc.classification)
-const isLocked = (acc) => ['investment', 'credit'].includes(acc.classification)
-
 export const computeBurnRate = ({
   accounts = [],
   expenses = [],
@@ -49,7 +49,7 @@ export const computeBurnRate = ({
   receivablesThisMonth = 0,
   paydayType = 'last_working_day',
   paydayDate = null,
-  includeSavings = true // <-- NEW
+  includeSavings = true
 }) => {
   const { scopedAccounts, accountIds, scopeLabel } = resolveAccountScope(
     accounts,
@@ -77,9 +77,9 @@ export const computeBurnRate = ({
   let excludedSavingsBalance = 0
 
   for (const acc of scopedAccounts) {
-    if (isLocked(acc)) continue
+    if (isLockedAccount(acc)) continue
 
-    if (!includeSavings && isSemiLiquid(acc)) {
+    if (!includeSavings && isSemiLiquidAccount(acc)) {
       excludedSavingsBalance += Number(acc.balance) || 0
       continue
     }

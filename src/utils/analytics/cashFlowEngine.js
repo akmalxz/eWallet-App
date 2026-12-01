@@ -1,7 +1,7 @@
 // src/utils/analytics/cashFlowEngine.js
 import { getPayCycle } from '../dateHelpers'
 import { rollUpToMain } from './categoryColors'
-import { resolveAccountScope } from '../accounts/accountScope'
+import { resolveAccountScope } from '../accounts/accountPortfolio'
 
 export const computeCashFlow = ({
   accounts = [],
